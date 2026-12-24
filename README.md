@@ -1,6 +1,6 @@
 # is-that-really-your-vendor
 
-Material for my RMISC 2027 submission in Denver, "Is That Really Your Vendor? What Payment Controls and Email Authentication Don't Check, and How to Fix It". The checklists the session promises and the script for its live demo.
+Material for the "Is That Really Your Vendor? What Payment Controls and Email Authentication Don't Check, and How to Fix It" talk. The checklists the session promises and the script for its live demo.
 
 The talk in one paragraph: SPF, DKIM and DMARC tell you which domain an email came from. They don't tell you it came from your supplier. A lookalike domain passes all three for itself, and a supplier's hacked mailbox passes them for real. Then when you pay, the receiving bank can post an ACH credit on the account number alone, whatever name is on it. So nobody in the chain checks the one thing you care about, which is whether the supplier actually asked for the change. The files here put that check back at three points: the inbox (security), the vendor record (procurement and AP) and the payment run (finance).
 
