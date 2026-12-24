@@ -36,13 +36,15 @@ dq() {
     dig +short "$1" "$2"
   fi
 }
-mxhosts() { dq MX "$1" | awk '{print $2}' | sort | oneline; }
+# "." (a null mx) and localhost mean the domain refuses email, so they don't count as mail
+mxhosts() { dq MX "$1" | awk '$2 != "." && $2 !~ /^localhost\.?$/ {print $2}' | sort | oneline; }
+nomail() { dq MX "$1" | awk '{print $2}' | grep -qxE '\.|localhost\.?'; }
 spf() { dq TXT "$1" | tr -d '"' | grep -i 'v=spf1' | head -1; }
 dmarc() { dq TXT "_dmarc.$1" | tr -d '"' | grep -i 'v=dmarc1' | head -1; }
 nsdomain() { tr ' ' '\n' | sed 's/\.$//' | awk -F. 'NF>=2{print $(NF-1)"."$NF}' | sort -u | oneline; }
 mailprov() {
   case "$1" in
-    *protection.outlook.com*) echo "microsoft 365" ;;
+    *protection.outlook.com*|*mx.microsoft*) echo "microsoft 365" ;;
     *google.com*|*googlemail.com*) echo "google workspace" ;;
     *pphosted.com*) echo "proofpoint" ;;
     *mimecast*) echo "mimecast" ;;
@@ -156,6 +158,7 @@ MX=$(mxhosts "$S")
 SPF=$(spf "$S")
 DMARC=$(dmarc "$S")
 PROV=$(mailprov "$MX")
+nomail "$S" && { PROV="refuses email"; against "refuses email (null mx): often a held or parked name"; }
 echo "ns:    ${NS:-none}"
 echo "a:     ${IP:-none}"
 ASN=""
@@ -193,7 +196,12 @@ if [ -n "$MX" ]; then
   fi
   ev "mx set ($PROV, $MX)$CMP"
 fi
-[ -n "$SPF" ] && ev "spf set ($SPF)$(vs spf "$SPF" "${R_SPF:-}")"
+# spf with nothing but -all says nobody may send as this domain, so it isn't mail setup either
+case "$(echo "$SPF" | tr -s ' ' | tr 'A-Z' 'a-z')" in
+  "") ;;
+  "v=spf1 -all") against "spf says nobody may send as this domain (v=spf1 -all)" ;;
+  *) ev "spf set ($SPF)$(vs spf "$SPF" "${R_SPF:-}")" ;;
+esac
 if [ -n "$MX" ] && [ -z "$DMARC" ]; then
   if [ -n "${R_DMARC:-}" ]; then ev "receives email but publishes no dmarc, while $R does ($(echo "$R_DMARC" | grep -o 'p=[a-z]*'))"
   else ev "receives email but publishes no dmarc"; fi
