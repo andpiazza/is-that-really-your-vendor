@@ -239,29 +239,28 @@ else echo "no key under the selectors tried (doesn't mean there's no dkim)"; fi
 ref "https://mxtoolbox.com/SuperTool.aspx?action=dkim%3a$S%3aselector1 (change the selector)"
 
 hr "certificates"
-# crt.sh is free but moody - try it three times, then fall back to cert spotter
-# (cert spotter only lists unexpired certs, so it can't show history)
-FIRSTCERT=""; N=""; CRT=""
+# ask both, every time. crt.sh has the history but can run months behind, and
+# cert spotter only lists certs that haven't expired. each one misses some
+FIRSTCERT=""; N=""; CRT=""; CS=""; ASKED=""
 for i in 1 2 3; do
   CRT=$(curl -s -m 45 "https://crt.sh/?q=$S&output=json")
   echo "$CRT" | jq -e 'type == "array"' >/dev/null 2>&1 && break
   CRT=""; sleep 3
 done
-if [ -n "$CRT" ]; then
-  N=$(echo "$CRT" | jq 'length'); FIRSTCERT=$(echo "$CRT" | jq -r 'map(.not_before) | sort | first // empty')
-  echo "crt.sh: $N certs, first ${FIRSTCERT:-none}"
-else
-  CS=$(curl -s -m 20 "https://api.certspotter.com/v1/issuances?domain=$S&include_subdomains=true&expand=dns_names")
-  if echo "$CS" | jq -e 'type == "array"' >/dev/null 2>&1; then
-    N=$(echo "$CS" | jq 'length'); FIRSTCERT=$(echo "$CS" | jq -r 'map(.not_before) | sort | first // empty')
-    echo "cert spotter: $N unexpired, first ${FIRSTCERT:-none}"
-  else
-    echo "crt.sh and cert spotter both failed. try the links below later"
-  fi
-fi
-if [ "${N:-}" = 0 ]; then
-  if [ -n "$CRT" ]; then ev "no certificates ever issued"; else ev "no unexpired certificates (history unknown, crt.sh didn't answer)"; fi
-fi
+CS=$(curl -s -m 20 "https://api.certspotter.com/v1/issuances?domain=$S&include_subdomains=true&expand=dns_names")
+echo "$CS" | jq -e 'type == "array"' >/dev/null 2>&1 || CS=""
+for src in crt.sh "cert spotter"; do
+  if [ "$src" = crt.sh ]; then J="$CRT"; what="certs"; else J="$CS"; what="unexpired"; fi
+  if [ -z "$J" ]; then echo "$src: didn't answer"; continue; fi
+  ASKED="${ASKED:+$ASKED or }$src"
+  n=$(echo "$J" | jq 'length'); f=$(echo "$J" | jq -r 'map(.not_before) | sort | first // empty'); l=$(echo "$J" | jq -r 'map(.not_before) | sort | last // empty')
+  echo "$src: $n $what, first ${f:-none}, newest ${l:-none}"
+  [ "$n" -gt "${N:-0}" ] && N=$n
+  [ -z "$N" ] && N=$n
+  if [ -n "$f" ] && { [ -z "$FIRSTCERT" ] || [[ "$f" < "$FIRSTCERT" ]]; }; then FIRSTCERT=$f; fi
+done
+[ -z "$ASKED" ] && echo "neither one answered. try the links below later"
+[ "${N:-}" = 0 ] && ev "no certificates found in $ASKED"
 [ -n "$FIRSTCERT" ] && [ "$(days_since "$FIRSTCERT")" -le 30 ] && ev "first cert $(days_since "$FIRSTCERT") days ago"
 # certs older than the current registration = someone owned it before. dropped and re-registered
 if [ -n "$FIRSTCERT" ] && [ -n "$REG" ] && [ $(( $(days_since "$FIRSTCERT") - $(days_since "$REG") )) -gt 30 ]; then
@@ -307,9 +306,12 @@ ref "https://urlscan.io/search/#page.domain:$S (open a past scan instead of visi
 hr "urlscan.io (public scans)"
 US=$(curl -s -m 20 "https://urlscan.io/api/v1/search/?q=page.domain:$S")
 SCANS=$(echo "$US" | jq '.total // 0' 2>/dev/null)
-echo "scans: ${SCANS:-?}"
+# without a paid plan urlscan only looks back so far (30 days as of december 2026),
+# and it says how far in the answer
+LIM=$(echo "$US" | jq -r '.search_date_limit_days // empty' 2>/dev/null)
+echo "scans: ${SCANS:-?}${LIM:+ in the last $LIM days}"
 echo "$US" | jq -r '.results[:5][]? | "  \(.task.time)  \(.page.url)"' 2>/dev/null
-[ "${SCANS:-}" = 0 ] && ev "never scanned on urlscan.io"
+[ "${SCANS:-}" = 0 ] && ev "no scans on urlscan.io${LIM:+ in the last $LIM days}"
 ref "https://urlscan.io/search/#page.domain:$S"
 
 hr "virustotal"
@@ -369,4 +371,4 @@ if [ "${#AGAINST[@]}" -gt 0 ]; then
 fi
 echo
 echo "staged for mail usually looks like: new or re-registered, mx and spf set, no dmarc,"
-echo "no content on the website, no or one fresh cert, never scanned. clean reputation proves nothing."
+echo "no content on the website, no or one fresh cert, no recent scans. clean reputation proves nothing."
